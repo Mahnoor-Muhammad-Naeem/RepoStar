@@ -1,0 +1,82 @@
+name: GitHub Crawler
+
+on:
+  # workflow_dispatch:  # Manual trigger
+  # schedule:
+  #   - cron: '0 0 * * *'  # Daily at midnight UTC
+
+  # on every push fr testing
+  push:
+    branches:
+      - main
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    
+    # PostgreSQL service container
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: crawler
+          POSTGRES_PASSWORD: crawler
+          POSTGRES_DB: github_crawler
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      # Step 1: Checkout repository
+      - name: Checkout
+        uses: actions/checkout@v4
+      
+      # Step 2: Setup Python
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          
+      # Step 3: Install dependencies
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          
+      # Step 4: Setup PostgreSQL schema
+      - name: Setup PostgreSQL
+        env:
+          DATABASE_URL: postgresql://crawler:crawler@localhost:5432/github_crawler
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m src setup-db
+          
+      # Step 5: Crawl Stars (main crawling step)
+      - name: Crawl Stars
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DATABASE_URL: postgresql://crawler:crawler@localhost:5432/github_crawler
+        run: |
+          python -m src crawl --count 100000
+          
+      # Step 6: Export database to CSV
+      - name: Export Database
+        env:
+          DATABASE_URL: postgresql://crawler:crawler@localhost:5432/github_crawler
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m src export --output repositories.csv
+          python -m src stats
+          
+      # Step 7: Upload artifact
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: crawled-repositories
+          path: repositories.csv
+          retention-days: 30
